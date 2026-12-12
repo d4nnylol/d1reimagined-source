@@ -27,6 +27,9 @@ const REPO_ROOT = resolve(HERE, "../../..");
 
 export function bullshcriptCandidates(env = process.env) {
   const out = [];
+  if (env.D1_BULLSHCRIPT_DIR === "") {
+    return out; // set but empty means none (tests use it to exercise the missing case)
+  }
   if (env.D1_BULLSHCRIPT_DIR) {
     out.push(resolve(env.D1_BULLSHCRIPT_DIR));
   }
