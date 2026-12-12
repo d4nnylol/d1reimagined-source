@@ -140,3 +140,26 @@ its own subfolder of `--out`, checked the same way). A rerun removes only the fi
 listed, then rewrites them. A missing BullShcript checkout prints the lookup list and exits 2;
 `D1_BULLSHCRIPT_DIR=` (set, empty) means "no checkout", for tests. A world that compiles to no
 declarations prints a warning.
+
+## Timer lint (timer-lint)
+
+`tools/timer-lint.mjs` reports how each mission objective or phase step ends: on a predicate (`sleep_until` on
+something other than a constant), a timeout race (`sleep_until_timeout`, the timeout may win), a timer (a `sleep(N)`
+with no predicate) or nothing. An objective that ends on a timer completes without the player.
+
+```sh
+node tools/timer-lint.mjs ../../ps4/scripts/56578/act_moon_m5_strength [--json]
+node tools/timer-lint.mjs --all ../../ps4/scripts/56578 [--top 15] [--json] [--fail-on-flag]
+```
+
+It parses with BullShcript's own parser (`parseBungieScript`; same checkout and lookup as the sidecar, exit 2 without
+one). Any script folder can be passed, including a private set outside the repository: it only reads. A step starts
+at `.announce()` / `.set_active()` (or `.start()` on a phase-named receiver) in a script method and ends at the next
+finish / clear / set_complete, the next step start or the end of the method; the body is read in source order with
+branches flattened, so it is a heuristic, not control flow. A def that starts a step and returns without waiting hands
+the wait to its caller and is not counted, so a mission that waits after calling such a helper shows no step.
+
+Flags: `timer-after-objective` (a timer step started by announce / set_active), `long-sleep` (a literal `sleep(N)`
+with N >= 20, anywhere) and `open-value` (a line whose comment says "open value"; read from the raw lines because
+comments are not in the AST). `--all` prints a table per world and exits 0; `--fail-on-flag` exits 1 when anything is
+flagged (not wired into CI). Output carries file:line and the method and counts, never script text.
