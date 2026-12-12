@@ -90,6 +90,16 @@ class Keys(unittest.TestCase):
         user.keybd_event.assert_not_called()
         op.assert_called()   # the idle-guard stamp is still written
 
+    def test_emulator_window_is_found_by_its_process(self):
+        # A release build titles its window "Destiny"; the owner process decides, not the title.
+        self.assertTrue(M._is_emulator('Destiny', r'E:\rel\bin\shadPS4\shadPS4.exe'))
+        self.assertTrue(M._is_emulator('shadPS4 v0.19.0 | Destiny', r'C:\x\SHADPS4.EXE'))
+        self.assertFalse(M._is_emulator('Destiny', r'E:\rel\Destiny.exe'))       # the launcher
+        self.assertFalse(M._is_emulator('shadPS4 - Notepad', r'C:\Windows\notepad.exe'))
+        # Owner unreadable: fall back to the development build's title.
+        self.assertTrue(M._is_emulator('shadPS4 v0.19.0', ''))
+        self.assertFalse(M._is_emulator('Destiny', ''))
+
 
 if __name__ == '__main__':
     unittest.main()

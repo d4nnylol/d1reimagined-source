@@ -1,0 +1,6 @@
+# actionlint 1.7.7 predates these GitHub-hosted macOS runner labels; list them so the
+# workflows check accepts macos-release.yml.
+self-hosted-runner:
+  labels:
+    - macos-26
+    - macos-15-intel

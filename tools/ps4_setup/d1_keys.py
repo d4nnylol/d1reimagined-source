@@ -16,6 +16,7 @@ for each turn and each forward pulse, about doubling the time of a walk.
 import ctypes
 import ctypes.wintypes as wt
 import os
+import ntpath
 import re
 import time
 
@@ -62,15 +63,41 @@ def key_flags(code):
     return 1 if 0x25 <= code <= 0x28 else 0  # KEYEVENTF_EXTENDEDKEY
 
 
+def _is_emulator(title, exe):
+    """True for the emulator's game window: owned by shadPS4.exe (a release build titles it "Destiny"),
+    or, when the owner can't be read, titled shadPS4 as a development build does."""
+    if exe:
+        return ntpath.basename(exe).lower() == 'shadps4.exe'  # a Windows path, on any host
+    return title.startswith('shadPS4')
+
+
+def _owner_exe(h):
+    """The image path of the process that owns window h, or '' when it can't be read."""
+    user32, k32 = ctypes.windll.user32, ctypes.windll.kernel32
+    k32.OpenProcess.restype = wt.HANDLE
+    pid = wt.DWORD()
+    user32.GetWindowThreadProcessId(h, ctypes.byref(pid))
+    proc = k32.OpenProcess(0x1000, False, pid.value)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not proc:
+        return ''
+    try:
+        buf, size = ctypes.create_unicode_buffer(1024), wt.DWORD(1024)
+        return buf.value if k32.QueryFullProcessImageNameW(proc, 0, buf, ctypes.byref(size)) else ''
+    finally:
+        k32.CloseHandle(proc)
+
+
 def _window():
     user32 = ctypes.windll.user32
     found = []
 
     @ctypes.WINFUNCTYPE(ctypes.c_bool, wt.HWND, wt.LPARAM)
     def each(h, _):
+        if not user32.IsWindowVisible(h):
+            return True
         title = ctypes.create_unicode_buffer(256)
         user32.GetWindowTextW(h, title, 256)
-        if user32.IsWindowVisible(h) and title.value.startswith('shadPS4'):
+        if title.value and _is_emulator(title.value, _owner_exe(h)):
             found.append(h)
         return True
 
