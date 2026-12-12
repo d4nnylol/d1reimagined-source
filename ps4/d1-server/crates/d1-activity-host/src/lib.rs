@@ -109,6 +109,7 @@ pub mod scoreboard_rows; // stream R: the whole kind-15 scoreboard and the lifet
 pub mod script_bridge;
 pub mod sense;
 pub mod sensor_list;
+pub mod social_ambient; // D1: the Reef's ambient life (idles, patrols, flybys, the servitor)
 pub mod shared_scripts; // stream O3: one script bridge per shared instance
 pub mod discord_status; // D1_DISCORD_STATUS_FILE: what the player is doing, for the emulator's Discord presence
 pub mod state;

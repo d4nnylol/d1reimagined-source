@@ -1232,7 +1232,7 @@ fn sequence_default() -> Vec<u8> {
 
 /// d1-member-states.py's member image: generation 1, +4 = -1, +6 set, the optional binding
 /// absent (+0x50 empty ref, +0x58 = -1).
-fn actor_default() -> Vec<u8> {
+pub(crate) fn actor_default() -> Vec<u8> {
     let mut b = vec![0u8; 2312];
     put_u32(&mut b, 0, 1);
     b[4] = 0xFF;

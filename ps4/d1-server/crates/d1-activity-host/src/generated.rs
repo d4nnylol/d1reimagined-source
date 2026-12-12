@@ -544,7 +544,7 @@ impl GeneratedWorlds {
             world: world.clone(),
             start_region: start,
             group,
-            list: self.sensor_list(name, start),
+            list: place_social_cast(name, &self.sensor_list(name, start)),
             status: a.status.clone(),
         })
     }
@@ -565,6 +565,74 @@ impl GeneratedWorlds {
         }
         (ok, skipped)
     }
+}
+
+/// The Reef's cast group (bundle `0xE525F723`, the Vestian Outpost's people).
+const REEF_CAST_GROUP: u32 = 0xE525_F723;
+
+/// The A type of a squad record.
+const TAG_SQUAD: u32 = crate::row_encoders::TAG_SQUAD;
+
+/// ⚠ STAND-IN (the Tower's, `tools/ps4_setup/d1-tower-npcs.py`): a placed squad's value, one person
+/// wanted (one roster cell, `+0x2C`, with one body, `+0x30`), generation 2, no encounter. No capture
+/// gives the Reef's own; `social_ambient` places the two patrol squads with it.
+const STAND_IN_SQUAD: &str = "c59d1c81ff00ffffc59d1c81ff00ffff0000000000000000000000000000000000000000000000000000000001000000\
+                              010000000000000000000000000000000000000002000000c59d1c81c59d1c81c59d1c81ff00ffffc59d1c81ff00ffff\
+                              0000000000000000000000000000000000000000ff000000c59d1c81";
+
+/// [`STAND_IN_SQUAD`] as bytes (`social_ambient` moves the patrols with it).
+pub(crate) fn reef_squad_image() -> Vec<u8> {
+    let hex: String = STAND_IN_SQUAD.split_whitespace().collect();
+    (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).expect("STAND_IN_SQUAD is hex")).collect()
+}
+
+/// The members bound, one actor each (kind 2, value `0x80800868`, `row_encoders::actor_default`):
+/// every person of the cast bundle but Xûr (20; no capture had him) and the two patrol walkers (26,
+/// 37), whom their squads bring (`social_ambient` walks them). A person's idle performance
+/// (`social_ambient::IDLES`) plays only on an actor created through its member record
+/// (notes/ghost-light-0124.md, JOIN109). Placing the squads instead brought the people without
+/// their idles (Variks in his reference pose). The idles made the client crash within minutes in its
+/// character ground probe (eboot `0x4D2EBF`, `0x20F30C`, `0xC5A2A9`) until the emulator cast every
+/// probe at once (`D1_GROUND_CAST_INLINE`, 12 December).
+const REEF_NOT_BOUND: [i16; 3] = [20, 26, 37];
+
+/// A social space's list with its vendors and people placed. The Reef's are its cast bundle's
+/// members ([`REEF_NOT_BOUND`] aside). In the generated list they carry no value, because the
+/// bundle's startup script would place them through the mission-script bridge, which public
+/// instances don't have yet, so the Vestian Outpost loaded empty. Here each gets a bound actor's
+/// value, so the people appear when a player joins the space. Other worlds, and records that
+/// already carry a value, are left as they are.
+pub fn place_social_cast(world: &str, list: &str) -> String {
+    use crate::open_world::SocialSpace;
+    if SocialSpace::from_world_name(world) != Some(SocialSpace::Reef) {
+        return list.to_string();
+    }
+    let member: String = crate::row_encoders::actor_default().iter().map(|b| format!("{b:02x}")).collect();
+    let mut out = String::with_capacity(list.len() + 48 * 1024);
+    for line in list.lines() {
+        out.push_str(line);
+        let f: Vec<&str> = line.split_whitespace().collect();
+        let hex = |t: &str| u32::from_str_radix(t.trim_start_matches("0x"), 16).ok();
+        if !line.starts_with('#') && f.len() == 5 && hex(f[0]) == Some(REEF_CAST_GROUP) && hex(f[1]) == Some(2) {
+            if f[2].parse::<i16>().is_ok_and(|s| !REEF_NOT_BOUND.contains(&s)) {
+                out.push_str(&format!(" 0x80800868 {member}"));
+            }
+        }
+        out.push('\n');
+    }
+    out
+}
+
+/// The authority table a world whose cast [`place_social_cast`] placed is served with: every block
+/// held by the client (`SensorAuthority::all_to_with(3, 1, false)`, the Tower characters' recipe,
+/// `D1_AH_SENSOR_AUTHORITY=3,1,0`). The client applies a squad's or member's state only after the authority check
+/// `0x108360` passes (notes/ps4-56578-blockers-2026-10-26.md, "The Breach Fallen spawn"), and the
+/// machine byte is never read (notes/ps4-56578-public-bubble-join-2026-11-06.md). `None` for every
+/// other world, and when `D1_AH_SENSOR_AUTHORITY` already sets one for all frames.
+pub fn social_cast_authority(world: &str, list: &str) -> Option<d1_oracle::sensor::SensorAuthority> {
+    let placed = list.lines().any(|l| l.contains(&format!(" 0x{TAG_SQUAD:08X} ")) || l.contains(" 0x80800868 "));
+    (placed && std::env::var_os("D1_AH_SENSOR_AUTHORITY").is_none() && crate::open_world::SocialSpace::from_world_name(world).is_some())
+        .then(|| d1_oracle::sensor::SensorAuthority::all_to_with(3, 1, false))
 }
 
 /// `D1_AH_WORLDS_PLAYER_BUNDLE`: whether the knob is on (`1`; unset or anything else is off).
@@ -915,6 +983,31 @@ mod tests {
         identity[0..8].copy_from_slice(&[9, 8, 7, 6, 5, 4, 3, 2]);
         identity[0x18..0x20].copy_from_slice(&0xD100_0000_0000_0201u64.to_le_bytes());
         identity
+    }
+
+    #[test]
+    fn the_reef_is_served_with_its_vendors() {
+        // activities.tsv row 39: the Vestian Outpost, world social_landing.
+        let plan = committed().plan(39, false).unwrap();
+        assert_eq!(plan.world.name, "social_landing");
+        // Every member of the cast bundle is bound, one actor each, but Xûr (20) and the patrol
+        // walkers (26, 37); no squad or performance carries a value in the list (social_ambient
+        // places the patrols and starts the idles).
+        let params = crate::sensor_list::params_for_list(&launch_base(), plan.group, 0, &plan.list).unwrap();
+        let reef = |kind: u8| -> Vec<_> { params.clients.iter().filter(|c| c.name_hash == 0xE525_F723 && c.name_i8 == kind).collect() };
+        let all: Vec<i16> = reef(2).iter().map(|c| c.name_sub).collect();
+        let bound: Vec<i16> = reef(2).iter().filter(|c| c.a_value.is_some()).map(|c| c.name_sub).collect();
+        assert_eq!(bound, all.iter().copied().filter(|s| !REEF_NOT_BOUND.contains(s)).collect::<Vec<_>>());
+        assert!(bound.len() >= 18 && bound.contains(&13), "Variks (13) is bound: {bound:?}");
+        let actor = crate::row_encoders::actor_default();
+        assert!(reef(2).iter().filter_map(|c| c.a_value.as_ref()).all(|(tag, v)| *tag == 0x8080_0868 && *v == actor));
+        assert!(reef(1).iter().chain(reef(40).iter()).all(|c| c.a_value.is_none()));
+        assert!(social_cast_authority("social_landing", &plan.list).is_some());
+        // Nothing else changes, and a world that is no social space is left alone.
+        let bare = committed().sensor_list("social_landing", plan.start_region);
+        let member: String = actor.iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(plan.list.replace(&format!(" 0x80800868 {member}"), ""), bare);
+        assert_eq!(place_social_cast("arena_goldfish", "0xe525f723 0x2 7 1 1\n"), "0xe525f723 0x2 7 1 1\n");
     }
 
     fn queen_params(team: i32) -> (d1_oracle::sensor::SensorPhaseUpdate, u32) {

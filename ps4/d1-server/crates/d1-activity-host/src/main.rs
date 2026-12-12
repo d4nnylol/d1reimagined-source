@@ -843,9 +843,16 @@ fn main() -> anyhow::Result<()> {
                                 }
                             }
                             let key = (p.world.name.clone(), p.start_region, p.group);
+                            // A social space with its cast placed is served with the authority table
+                            // its squads need (generated::social_cast_authority).
+                            let mut world_params = params.clone();
+                            if let Some(a) = d1_activity_host::generated::social_cast_authority(&p.world.name, &p.list) {
+                                tracing::info!("⭐ D1_AH_WORLDS: {} is served with its cast placed and the client holding authority", p.world.name);
+                                world_params.authority = Some(a);
+                            }
                             if !frames.contains_key(&key) {
                                 let build = |team: i32| {
-                                    let q = d1_activity_host::sensor_list::params_for_list(&params, p.group, team, &p.list)
+                                    let q = d1_activity_host::sensor_list::params_for_list(&world_params, p.group, team, &p.list)
                                         .map_err(|e| anyhow::anyhow!("D1_AH_WORLDS activity {}: {e:#}", p.index))?;
                                     Ok::<_, anyhow::Error>(d1_activity_host::codec::SchemaCodec::build_sensor(&q)?)
                                 };
@@ -856,7 +863,7 @@ fn main() -> anyhow::Result<()> {
                             // ⭐ D1_AH_WORLDS_PLAYER_BUNDLE=1: the joining client's player bundle is
                             // valued on the world's lowest kind-12 lifetime-group record; the frames
                             // are rebuilt per join (state.rs) with that client's key.
-                            let personal = d1_activity_host::generated::personal_frames(player_bundle, &p.world.name, &params, p.group, &p.list);
+                            let personal = d1_activity_host::generated::personal_frames(player_bundle, &p.world.name, &world_params, p.group, &p.list);
                             world_table.insert(p.index, d1_activity_host::state::ServedWorld {
                                 name: p.world.name.clone(),
                                 checksum: p.world.checksum,

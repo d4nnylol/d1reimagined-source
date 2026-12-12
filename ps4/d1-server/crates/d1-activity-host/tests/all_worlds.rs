@@ -80,8 +80,15 @@ fn every_world_plans_within_the_startup_budget() {
                 .unwrap_or_else(|e| panic!("activity {}: {e:#}", p.index));
             assert!(!q.clients.is_empty(), "activity {}", p.index);
             // A generated list carries no values: the native codec covers every frame (main.rs's
-            // `native::try_sensor_frame` checks only the clients' value schemas).
-            assert!(q.clients.iter().all(|c| c.a_value.is_none() && c.b_value.is_none()), "activity {}", p.index);
+            // `native::try_sensor_frame` checks only the clients' value schemas). The one exception is
+            // a social space's cast (the Reef's group 0xE525F723: its members, kind 2, carry a bound
+            // actor's value, so its vendors appear; `generated::place_social_cast`).
+            let cast = |c: &d1_oracle::sensor::SensorClientRef| c.name_hash == 0xE525_F723 && c.name_i8 == 2;
+            assert!(
+                q.clients.iter().all(|c| c.b_value.is_none() && (c.a_value.is_none() || cast(c))),
+                "activity {}",
+                p.index
+            );
             clients += q.clients.len();
         }
     }

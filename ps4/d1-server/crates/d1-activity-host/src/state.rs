@@ -709,6 +709,8 @@ pub struct ActivityInstance {
     /// ── stream G hook ── `D1_AH_PUBLIC_HOST=1`: the public-bubble host role
     /// ([`crate::public_host`]). `None` (default) changes nothing.
     public: Option<crate::public_host::PublicHost>,
+    /// D1: the Reef's ambient life (`social_ambient`), sent on the public instance's delta path.
+    social_ambient: Option<crate::social_ambient::SocialAmbient>,
     /// ── stream O2 hook ── the activity framework's run of the activity this instance serves
     /// ([`crate::activity_driver`]), when `D1_AH_ACTIVITY_FRAMEWORK` installed the framework and
     /// a definition runs the launched hash. `None` otherwise: nothing changes.
@@ -976,6 +978,7 @@ impl ActivityInstance {
             script_config: None,
             shared_scripts: None,
             public: None,
+            social_ambient: None,
             run_driver: None,
             framework_gap_logged: false,
             framework_players: Vec::new(),
@@ -1433,6 +1436,9 @@ impl ActivityInstance {
             if let Some(push) = self.public_rows_due(now) {
                 return Some(push);
             }
+            if let Some(push) = self.ambient_rows_due(now) {
+                return Some(push);
+            }
         }
         // ── stream R hook ── a Crucible map's udt 5 is its match's (pvp_wire.rs).
         if let Some(c) = self.crucible.as_mut().filter(|c| c.active()) {
@@ -1470,6 +1476,13 @@ impl ActivityInstance {
                     return self.sensor_heartbeat(now);
                 }
             }
+            // D1: a space whose ambient life this host serves (social_ambient) gets no more full
+            // lists once the client took one (a re-sent list would stop its flybys mid-flight and
+            // reset its patrols); until then the repeats go on, as a list sent before the world is
+            // built is dropped.
+            Some(_) if self.sensor_sent && self.social_ambient.as_ref().is_some_and(|a| a.taken()) => {
+                return self.sensor_heartbeat(now);
+            }
             // Repeat mode: pace on the interval since the last send.
             Some(every) => {
                 if let Some(last) = self.sensor_last_sent {
@@ -1505,6 +1518,10 @@ impl ActivityInstance {
             None => tracing::info!("udt-5 sensor_auth_update send #{}", self.sensors_sent),
         }
         crate::script_bridge::dump_host_frame(&payload);
+        // D1: a full list put the Reef's ambient rows back to the list's values: they go out again.
+        if let Some(a) = self.social_ambient.as_mut() {
+            a.mark_resend();
+        }
         // The full list put the client's copy of the mission's rows back to the list's defaults:
         // they go out again as the routed delta on the next poll (run rst24).
         if let Some(public) = self.public.as_mut().filter(|p| p.is_public_instance()) {
@@ -1518,6 +1535,37 @@ impl ActivityInstance {
             }
         }
         Some(AhPush::new(self.ah_id, AhMessage::SensorAuthUpdate { payload }))
+    }
+
+    /// D1: the Reef's ambient rows (`social_ambient`) as one udt 5 delta, `init = 0`, after the
+    /// full list went out. A social space is its own host (not a public instance), so these ride
+    /// their own delta, encoded by the connection's public host and stamped like every frame
+    /// (stamp mode, `D1_AH_SENSOR_STAMP`); without either nothing is sent.
+    fn ambient_rows_due(&mut self, now: Instant) -> Option<AhPush> {
+        let ambient = self.social_ambient.as_mut()?;
+        let public = self.public.as_ref()?;
+        let stamp = self.sensor_stamp.as_mut()?;
+        let clients = ambient.due(self.ah_id, now, stamp.tick(now));
+        if clients.is_empty() {
+            return None;
+        }
+        let built = public.encode_routed_delta(&clients).and_then(|mut payload| {
+            stamp.stamp_init(&mut payload, now, false, crate::codec::SchemaCodec::sensor_stamp_bit)?;
+            Ok(payload)
+        });
+        match built {
+            Ok(payload) => {
+                tracing::info!("udt 5 delta ({} rows, the {} ambient)", clients.len(), self.activity_name);
+                self.sensors_sent += 1;
+                self.last_pushed = now;
+                Some(AhPush::new(self.ah_id, AhMessage::SensorAuthUpdate { payload }))
+            }
+            Err(e) => {
+                tracing::warn!("{} ambient rows not sent: {e}", self.activity_name);
+                ambient.mark_resend();
+                None
+            }
+        }
     }
 
     /// `D1_AH_SCRIPTS_INTERACTABLE`: the rows the mission bridge routed to this public instance
@@ -1796,6 +1844,11 @@ impl ActivityInstance {
                     self.bubble_count = w.bubble_count;
                     self.bubble_chosen = w.chosen;
                     self.public_regions = w.public_regions;
+                    // D1: the Reef's ambient life (Petra's lines, the patrols, the flybys).
+                    self.social_ambient = crate::social_ambient::SocialAmbient::for_world(&self.activity_name, now);
+                    if self.social_ambient.is_some() {
+                        tracing::info!("⭐ {}: the outpost's ambient life is served (social_ambient)", self.activity_name);
+                    }
                     // The PAH region record must name the same region the client will wait on.
                     self.start_region = w.start_region.map(|r| (r, 0x811C_9DC5));
                     let region = w.start_region.unwrap_or(0);
@@ -2525,6 +2578,13 @@ impl ActivityInstance {
     /// D1_AH_SCRIPTS hook (run fg2f): the client sent a udt 6 (`sensor_sense_update`), decoded or
     /// not; the script bridge takes the first as its answer to the full list.
     pub fn on_sense_payload(&mut self, now: Instant) {
+        // D1: the first udt 6 after a full list: the client holds the world (social_ambient).
+        if self.sensor_sent {
+            if let Some(a) = self.social_ambient.as_mut().filter(|a| !a.taken()) {
+                tracing::info!("⭐ {}: the client took the list; its ambient life starts", self.activity_name);
+                a.list_taken();
+            }
+        }
         if let Some(b) = self.script_bridge.as_mut() {
             b.client_sensed(now);
         }
