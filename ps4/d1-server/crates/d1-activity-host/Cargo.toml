@@ -18,6 +18,9 @@ serde_json.workspace = true        # MIT OR Apache-2.0
 tokio.workspace = true             # MIT
 tracing.workspace = true           # MIT
 tracing-subscriber.workspace = true # MIT
+# Lua mission layer spike (`lua_content`, behind D1_AH_LUA, default off). mlua is MIT; the vendored
+# Lua 5.4 it builds (lua-src) is MIT too. Vendored = a C compiler at build time, no system Lua.
+mlua = { version = "0.11", features = ["lua54", "vendored", "serialize"] } # MIT
 
 # ⛔ THE ONE-PROTOCOL-ONE-IMPLEMENTER BOUNDARY.
 # Every BAP envelope, inner header, cipher and message codec comes from here. This crate never

@@ -56,6 +56,11 @@ enum Command {
     },
     /// Print the 49 `user_defined_type` ids with their direction.
     Ids,
+    /// Load one `content.lua` through the Lua content layer and print the plan (needs `D1_AH_LUA=1`).
+    LuaCheck {
+        /// The `content.lua` file.
+        file: std::path::PathBuf,
+    },
     /// Check the strike, raid, arena and Crucible data (`ps4/fixtures/56578/activities`) and
     /// print its coverage. Exit 1 if it is invalid.
     Activities {
@@ -91,6 +96,13 @@ fn main() -> anyhow::Result<()> {
                     d1_activity_host::protocol::name_or_unknown(id)
                 );
             }
+            Ok(())
+        }
+        Command::LuaCheck { file } => {
+            anyhow::ensure!(d1_activity_host::lua_content::enabled(), "set D1_AH_LUA=1 to use the Lua content layer");
+            let started = std::time::Instant::now();
+            let plan = d1_activity_host::lua_content::ContentPlan::load_file(&file)?;
+            println!("{plan:#?}\nloaded in {:?}", started.elapsed());
             Ok(())
         }
         Command::Activities { dir, verbose } => {

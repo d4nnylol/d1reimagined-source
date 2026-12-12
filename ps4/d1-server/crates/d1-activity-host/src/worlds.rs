@@ -67,6 +67,10 @@ pub struct KnownWorld {
     pub checksum: u32,
     /// `scenario_record+0x48` - the world's bubble count. ⭐ A PvP map is ONE bubble; orbit is 16.
     pub bubble_count: u32,
+    /// The start region (`GlobalActivityState::START_REGION`) this world is served with, when it
+    /// cannot start in region 0. `None` = region 0. Informational for the Lua content spike; the live
+    /// path still takes the region from the world table / `D1_AH_WORLD_TABLE`.
+    pub start_region: Option<u32>,
     /// Which bubbles may legally be marked **CHOSEN** (`0x00`).
     ///
     /// ⚠ `0x00` is not universally legal: `FUN_002A0320` rejects a chosen bubble whose scenario
@@ -90,6 +94,7 @@ pub const PVP_MOONBASE: KnownWorld = KnownWorld {
     scenario_tag: 0x80F0_8003,
     checksum: 0x5966_E491,
     bubble_count: 1,
+    start_region: None,
     chosen: &[0],
 };
 
@@ -105,6 +110,7 @@ pub const ORBIT: KnownWorld = KnownWorld {
     scenario_tag: 0x80B5_2003,
     checksum: 0x33F0_44D3,
     bubble_count: 16,
+    start_region: None,
     // Bubbles 5-8 and 15 have sub-bubble count 0 and CANNOT be chosen. Measured live, 16/16.
     chosen: &[0, 1, 2, 3, 4, 9, 10, 11, 12, 13, 14],
 };
@@ -124,6 +130,7 @@ pub const PVP_CITY_DEFENSE: KnownWorld = KnownWorld {
     scenario_tag: 0,
     checksum: 0x929D_89ED,
     bubble_count: 1,
+    start_region: None,
     chosen: &[0],
 };
 
@@ -139,6 +146,7 @@ pub const ACT_COSMO_M0_HIGHWAY: KnownWorld = KnownWorld {
     scenario_tag: 0,
     checksum: 0x8FE0_7299,
     bubble_count: 22,
+    start_region: None,
     chosen: &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21],
 };
 
@@ -157,6 +165,8 @@ pub const ACT_COSMO_M1_DOME_A: KnownWorld = KnownWorld {
     scenario_tag: 0,
     checksum: 0x42FE_77A5,
     bubble_count: 22,
+    // A private stand-in (see above): bubble 8, slice set 0 of bubble 1.
+    start_region: Some(8),
     chosen: &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21],
 };
 
@@ -174,6 +184,7 @@ pub const CITY_TOWER_DEFAULT1: KnownWorld = KnownWorld {
     scenario_tag: 0x80C7_A005,
     checksum: 0x2434_0499,
     bubble_count: 5,
+    start_region: None,
     chosen: &[0, 1, 2, 3, 4],
 };
 
@@ -189,6 +200,7 @@ pub const ACT_COSMO_M0_5_HANGAR: KnownWorld = KnownWorld {
     scenario_tag: 0x80CB_802B,
     checksum: 0x3142_9B32,
     bubble_count: 22,
+    start_region: None,
     chosen: &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21],
 };
 
@@ -207,6 +219,7 @@ pub const CINE_REVEAL: KnownWorld = KnownWorld {
     scenario_tag: 0x80C3_E00A,
     checksum: 0x14CD_A256,
     bubble_count: 4,
+    start_region: None,
     chosen: &[0, 1, 2, 3],
 };
 
@@ -225,6 +238,7 @@ pub const CINE_SPEAKER: KnownWorld = KnownWorld {
     scenario_tag: 0x80C3_E011,
     checksum: 0xA319_8561,
     bubble_count: 4,
+    start_region: None,
     chosen: &[0, 1, 2, 3],
 };
 
@@ -242,6 +256,7 @@ pub const ACT_CINEMATIC_QUEEN_101: KnownWorld = KnownWorld {
     scenario_tag: 0x80C0_2004,
     checksum: 0x14CD_A256,
     bubble_count: 3,
+    start_region: None,
     chosen: &[0, 1, 2],
 };
 
