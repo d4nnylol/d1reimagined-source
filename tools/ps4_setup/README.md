@@ -208,6 +208,32 @@ servers.
 python tools/ps4_setup/d1-run-report.py <run-folder>
 ```
 
+## Capture traces: names, order and gap classes
+
+`d1_capture_trace.py` turns a live activity-host capture (the private SRCP pcaps, decoded with the 56578 codec
+through `d1-oracle`, `D1_EBOOT` and `D1_ORACLE`) into one named event trace, and compares traces of the same
+mission to tell script timers from player waits. `trace` writes TSV `t_rel host dir kind name detail` for the
+mission host (the first one serving a group of the world's bundle export): its changed objective, sequence,
+lifetime and trigger rows, the incidents either side reported, and the slice sets the client walked. `t_rel` is
+seconds at 0.1 s resolution from the host's first `activity_join`. Rows are named from the bundle export
+(`D1_BUNDLES_DIR`-style folder, `<world>.json`), incidents from the name-hash join in
+`ps4/fixtures/56578/incidents-51539-to-56578.tsv` (never a position); anything unnamed reads `kind:<k>/<group>/<index>`
+or `incident:<id>`. An objective's `detail` is its state: announce, active, update, complete or idle.
+
+`align` matches two or more traces by event name (longest common subsequence, never by time) and writes each
+consecutive matched pair's gap per run with a class: `constant` when the runs agree within `--tolerance` (default
+0.3 s, a candidate script timer), `variable` when they do not (a player wait), `single` with one run. `intra` does
+the same inside one trace, taking each repeated identical pair as a sample. `--skip GLOB` leaves noisy events out
+(`kill`, `player_trigger`, `incident:*`); the captures are one or two solo players on the 51539 Xbox 360 build, so a
+`constant` is evidence, not proof. The traces come from account-bearing captures: write them outside the repository.
+Tests use synthetic traces only (`tests/test_capture_trace.py`).
+
+```sh
+python -I tools/ps4_setup/d1_capture_trace.py trace CAPTURE.pcap --bundles DIR --world WORLD --out run1.tsv
+python -I tools/ps4_setup/d1_capture_trace.py align run1.tsv run2.tsv --skip kill --skip 'incident:*'
+python -I tools/ps4_setup/d1_capture_trace.py intra run1.tsv
+```
+
 ## Mission object table
 
 `d1-mission-objects.py WORLD` builds the per-mission object table for build 56578 from the user's own bundle
