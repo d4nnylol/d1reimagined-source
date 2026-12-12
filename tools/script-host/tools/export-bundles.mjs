@@ -22,7 +22,12 @@
 //                                          cell, 0 for a named actor) and each cell's archetype hash
 //   tasks                                  an Objective row: its task names, flat (BullShcript's TU0
 //                                          shape: tasks[i] is task_names[i + 1])
-//   sequenceDurationSeconds, sequenceHasBlueprint   a Sequence row
+//                                          Each task also has `options` (gibbon s_objective_task_option:
+//                                          max_live, min_live, death_limit, firing_area = its
+//                                          firing_area_set row ref, omitted when unset) and `squads`
+//                                          (the objective's squads[i + 1] row ref when set). capacity
+//                                          stays -1: the struct defines no task capacity.
+//   sequenceDurationSeconds,sequenceHasBlueprint   a Sequence row
 //
 // Reads packages with gibbon (tiger, MIT) through tools/ps4_setup/d1-worlds.mjs's loader, so
 // there is one reader of the world chain. D1_TIGER (or D1_TIGER_DIR) names the tiger checkout.
@@ -57,17 +62,42 @@ export function squadCells(definition) {
   };
 }
 
-// An objective host definition's tasks in BullShcript's flat TU0 shape.
+// A row reference (bundle hash, row type, row index), or undefined when unset.
+export function rowRef(r) {
+  if (!r) return undefined;
+  const bundle = r.bundle >>> 0;
+  if (bundle === 0 || bundle === EMPTY || bundle === 0x811c9dc5) return undefined;
+  return { bundle, type: r.type, index: r.index };
+}
+
+// One AI objective task option (gibbon s_objective_task_option, 0x24 bytes): max_live is the live
+// bodies the option takes (-1 no limit), death_limit closes the option once its death count reaches
+// it (-1 never), min_live. Fields gibbon leaves unnamed are not exported.
+export function taskOption(o) {
+  const out = { max_live: o.max_live | 0, min_live: o.min_live | 0, death_limit: o.death_limit | 0 };
+  const fa = rowRef(o.firing_area_set);
+  if (fa) out.firing_area = fa;
+  return out;
+}
+
+// An objective host definition's tasks in BullShcript's flat TU0 shape, each with its options. The
+// definition's `squads` block holds one row reference per task NAME (squads[i + 1] for tasks[i]); the
+// set ones ride on the task as `squads` (empty for nearly all).
 export function objectiveTasks(definition) {
-  return definition.tasks.map((task, i) => ({
-    capacity: -1,
-    firstChild: -1,
-    influencer: task.unknown0c >>> 0,
-    name: (definition.task_names[i + 1]?.hash ?? 0x811c9dc5) >>> 0,
-    nextSibling: -1,
-    parent: -1,
-    priority: 0,
-  }));
+  return definition.tasks.map((task, i) => {
+    const squad = rowRef(definition.squads?.[i + 1]);
+    return {
+      capacity: -1,
+      firstChild: -1,
+      influencer: task.unknown0c >>> 0,
+      name: (definition.task_names[i + 1]?.hash ?? 0x811c9dc5) >>> 0,
+      nextSibling: -1,
+      parent: -1,
+      priority: 0,
+      options: (task.options ?? []).map(taskOption),
+      squads: squad ? [squad] : [],
+    };
+  });
 }
 
 export class BundleReader {
