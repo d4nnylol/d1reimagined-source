@@ -235,31 +235,42 @@ def select_segments(path, which: str) -> Optional[set]:
     return hit or None
 
 
-def waypoints(path, min_dist: float, segment: Optional[str] = None) -> Iterator[dict]:
+def waypoints(path, min_dist: float, segment: Optional[str] = None,
+              t_from: Optional[int] = None, t_to: Optional[int] = None, keep_last: bool = False) -> Iterator[dict]:
     """Thinned route points. A point is kept when it is at least min_dist from the last kept point
     of the same route; a new route starts at the first position, after an unreadable gap, a jump
-    over 50 m, or a teleport event."""
+    over 50 m, or a teleport event. t_from / t_to (ms, inclusive) keep only samples in that window;
+    jumps and gaps are still detected over the whole trace. keep_last also keeps the last position
+    of each route when it is closer than min_dist to the previous kept point."""
     wanted = None
     if segment is not None:
         wanted = select_segments(path, segment)
         if wanted is None:
             raise ValueError('no segment %r' % segment)
     tr = Tracker()
-    route, last = -1, None
+    route, last, pending = -1, None, None
     for rec in iter_records(path):
         m = tr.feed(rec)
         if m is None or (wanted is not None and m.seg not in wanted):
             continue
         s = m.sample
+        if (t_from is not None and s.t < t_from) or (t_to is not None and s.t > t_to):
+            continue
         if m.split or m.gap or last is None or (wanted is not None and m.seg != last_seg):
+            if pending is not None and keep_last:
+                yield pending
+            pending = None
             route += 1
             last = None
         pos = (s.x, s.y, s.z)
+        pt = {'x': s.x, 'y': s.y, 'z': s.z, 'yaw': s.yaw, 't_ms': s.t, 'route': route}
         if last is None or math.dist(last, pos) >= min_dist:
-            last, last_seg = pos, m.seg
-            yield {'x': s.x, 'y': s.y, 'z': s.z, 'yaw': s.yaw, 't_ms': s.t, 'route': route}
+            last, last_seg, pending = pos, m.seg, None
+            yield pt
         else:
-            last_seg = m.seg
+            last_seg, pending = m.seg, pt
+    if pending is not None and keep_last:
+        yield pending
 
 
 def label_runs(times: Dict[str, float]) -> Dict[str, str]:

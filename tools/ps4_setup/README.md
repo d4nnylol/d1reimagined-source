@@ -158,6 +158,15 @@ position fallback. This does not detect every death before the unit link changes
 python -u -I tools/ps4_setup/d1-walk.py --native-unit --memory-facing --route <private-route.json> --turn-sign 1 --turn-rate 2.26 --max-seconds 120
 ```
 
+### Walking a tester route
+
+A tester's play trace can become a route file. `python -m tools.playtrace harvest <reports_dir>
+<corpus_dir>` collects the traces from report zips, `best <corpus_dir> --near X,Y,Z` finds the
+fastest human pass through an area, and `route <trace> --out <route.json> --segment <index>` (or
+`--from-t/--to-t` with the window `best` printed) writes the `[[x, y, z], ...]` file that
+`d1-walk.py --route` reads. It writes one file per sub-route when the trace jumps or loses position.
+Keep traces, the corpus and routes private; see `tools/playtrace/README.md`.
+
 No scanned `--tracked` file is required. `--scan` and `--retrack` are refused in
 this mode. With `--memory-facing`, heading comes from two agreeing native unit
 forward vectors, rather than vectors adjacent to heuristic position copies.

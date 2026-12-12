@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Command line: python -m tools.playtrace summary|waypoints|compare ..."""
+"""Command line: python -m tools.playtrace summary|waypoints|compare|route|harvest|best ..."""
 import argparse
 import json
 import sys
 
-from . import analysis
+from . import analysis, routes
 from .reader import TraceError
 
 
@@ -93,6 +93,51 @@ def cmd_compare(args) -> int:
     return 0
 
 
+def _point(text):
+    try:
+        v = [float(x) for x in text.split(',')]
+    except ValueError:
+        v = []
+    if len(v) != 3:
+        raise argparse.ArgumentTypeError('expected X,Y,Z')
+    return tuple(v)
+
+
+def cmd_route(args) -> int:
+    res = routes.write_routes(args.file, args.out, args.min_dist, args.segment, args.route,
+                              args.from_t, args.to_t)
+    for r in res:
+        print('%s  points %d  start %s  end %s  length %.1f m  duration %.1f s  t %d-%d ms' % (
+            r['file'], r['points'], ','.join('%.1f' % v for v in r['start']),
+            ','.join('%.1f' % v for v in r['end']), r['length_m'], r['duration_s'],
+            r['t_from_ms'], r['t_to_ms']))
+    return 0
+
+
+def cmd_harvest(args) -> int:
+    st = routes.harvest(args.reports_dir, args.corpus_dir, args.max_total_mb)
+    print('zips %d  playtrace members %d  new traces %d  traces in corpus %d' % (
+        st['zips'], st['members'], st['new'], st['traces']))
+    for s in st['skipped']:
+        print('skipped  %s' % s)
+    return 0
+
+
+def cmd_best(args) -> int:
+    rows = routes.best(args.corpus_dir, args.near, args.radius)
+    if args.json:
+        _dump(rows)
+        return 0
+    if not rows:
+        print('no in-world stretch passes within %g m of that point' % args.radius)
+        return 1
+    print('%-12s %4s %9s %9s %8s %9s' % ('trace', 'seg', 'from_ms', 'to_ms', 'time', 'length'))
+    for r in rows[:args.top]:
+        print('%-12s %4d %9d %9d %7.1fs %8.1fm' % (r['trace'], r['segment'], r['t_from_ms'],
+                                                  r['t_to_ms'], r['time_s'], r['length_m']))
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog='playtrace', description='Read d1-playtrace v1 files.')
     sub = p.add_subparsers(dest='cmd', required=True)
@@ -112,6 +157,28 @@ def build_parser() -> argparse.ArgumentParser:
                    help='overall over every common segment, not only activity:in_world')
     c.add_argument('--json', action='store_true')
     c.set_defaults(fn=cmd_compare)
+    r = sub.add_parser('route', help='write a walker route file ([[x, y, z], ...]) from a trace')
+    r.add_argument('file')
+    r.add_argument('--out', required=True, help='output .json; several sub-routes become <stem>-<n>.json')
+    r.add_argument('--segment', help='state name or 0-based segment index')
+    r.add_argument('--route', type=int, help='write only this sub-route (0-based)')
+    r.add_argument('--from-t', type=int, help='first sample time to keep (ms)')
+    r.add_argument('--to-t', type=int, help='last sample time to keep (ms)')
+    r.add_argument('--min-dist', type=float, default=2.0, help='metres between kept points')
+    r.set_defaults(fn=cmd_route)
+    h = sub.add_parser('harvest', help='collect playtrace.txt from tester report zips into a corpus')
+    h.add_argument('reports_dir')
+    h.add_argument('corpus_dir')
+    h.add_argument('--max-total-mb', type=int, default=routes.TOTAL_MB_DEFAULT,
+                   help='stop extracting after this many MB of new traces (default %d)' % routes.TOTAL_MB_DEFAULT)
+    h.set_defaults(fn=cmd_harvest)
+    b = sub.add_parser('best', help='fastest in-world stretches through an area, across a corpus')
+    b.add_argument('corpus_dir')
+    b.add_argument('--near', required=True, type=_point, help='X,Y,Z')
+    b.add_argument('--radius', type=float, default=30.0, help='metres (default 30)')
+    b.add_argument('--top', type=int, default=10, help='rows to print (default 10)')
+    b.add_argument('--json', action='store_true')
+    b.set_defaults(fn=cmd_best)
     return p
 
 
