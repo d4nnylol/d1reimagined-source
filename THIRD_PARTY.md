@@ -89,6 +89,13 @@ experiments and emulator patches) is not part of this repository.
   builder is given it and refuses any other file. `bin/pwsh/LICENSE.txt` and `bin/pwsh/ThirdPartyNotices.txt` from
   that zip ship beside it, and `RELEASE.txt` names the version, licence and source.
 
+### Bundled in the macOS tester zip (`bin/macos/moltenvk/`)
+
+- [MoltenVK](https://github.com/KhronosGroup/MoltenVK) v1.4.2 (Apache-2.0, The Brenwill Workshop Ltd. and contributors): the
+  `libMoltenVK.dylib` and `MoltenVK_icd.json` of the project's own `MoltenVK-macos.tar` release asset, unmodified, as the Vulkan driver
+  of an Intel Mac (experimental). The workflow `.github/workflows/macos-release.yml` pins the version and the asset's SHA-256 and
+  refuses any other file; the zip carries MoltenVK's `LICENSE` beside it. It is not in this repository.
+
 ### Bundled in the tester release (`bin/python/`)
 
 - [Python](https://www.python.org/) 3.14.11 (Python Software Foundation License): the official Windows embeddable

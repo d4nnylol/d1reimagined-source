@@ -21,7 +21,8 @@
 #
 # Per-run knobs (environment or mac.env):
 #   D1_MAC_EMU_ENV="K=V K=V"  extra emulator knobs after the profile's, e.g. "D1_FPS=30 D1_DRAW_STATS=1"
-#   D1_MAC_VK_ICD=FILE.json   another Vulkan driver (an x86_64 or universal one, e.g. the LunarG SDK's MoltenVK)
+#   D1_MAC_VK_ICD=FILE.json   another Vulkan driver (an x86_64 or universal one, e.g. the LunarG SDK's MoltenVK). On an Intel Mac
+#                        the release's bundled MoltenVK (bin/macos/moltenvk/) is the default; Apple Silicon uses KosmicKrisp
 #   D1_MAC_NET=auto|contained|lab  which network hosted uses. auto: the emulator's own contained network when its binary has one,
 #                        else the lab network that net-up makes
 #
@@ -71,6 +72,12 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 # files) and bin/macos/servers/ the six servers. They are used unless D1_USE_OWN=1 (a developer testing their own build).
 if [[ -f "$HERE/../RELEASE.txt" && -d "$HERE/../bin/macos" && "${D1_USE_OWN:-}" != 1 ]]; then
     D1_SRC="$(cd "$HERE/.." && pwd)"; D1_EMU="$D1_SRC/bin/macos"; D1_SERVER_BIN="$D1_EMU/servers"
+fi
+# An Intel Mac (x86_64): the bundled KosmicKrisp driver is for Apple GPUs, so use the bundled MoltenVK unless D1_MAC_VK_ICD is set.
+# The emulator is an x86_64 program: it runs natively here (no `arch` prefix), through Rosetta 2 on Apple Silicon.
+D1_MAC_VK_NOTE=""
+if [[ -z "${D1_MAC_VK_ICD:-}" && "$(uname -m)" == x86_64 && -f "${D1_EMU:-/nonexistent}/moltenvk/MoltenVK_icd.json" ]]; then
+    D1_MAC_VK_ICD="$D1_EMU/moltenvk/MoltenVK_icd.json"; D1_MAC_VK_NOTE=" (bundled MoltenVK: Intel Mac)"
 fi
 ELF="$D1_DATA/eboot-56578.elf"
 MANIFEST="$D1_DATA/manifest-56578.bin"
@@ -344,7 +351,9 @@ EOF
       for kv in ${D1_MAC_EMU_ENV:-}; do [[ "$kv" == *=* ]] && export "$kv"; done
       if [[ -n "${D1_MAC_VK_ICD:-}" ]]; then
           export VK_DRIVER_FILES="$D1_MAC_VK_ICD" VK_ICD_FILENAMES="$D1_MAC_VK_ICD"
-          echo "d1-mac: Vulkan driver from $D1_MAC_VK_ICD"
+          echo "d1-mac: Vulkan driver from $D1_MAC_VK_ICD$D1_MAC_VK_NOTE"
+      else
+          echo "d1-mac: Vulkan driver: KosmicKrisp (bundled)"
       fi
       env | grep -E '^(D1_|VK_)' | sort > "$out/emulator-environment.txt"
       D1_GUEST_IP="$LAB_IP" exec ./shadps4 --show-fps -p "$PATCH" -g "$D1_GAME/eboot.bin" ) \

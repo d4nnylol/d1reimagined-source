@@ -58,6 +58,22 @@ class StaticTests(unittest.TestCase):
         self.assertIn('"${D1_USE_OWN:-}" != 1', text)
         self.assertIn('bin_dir() { echo "${D1_SERVER_BIN:-$D1_SRC/ps4/d1-server/target/release}"; }', text)
 
+    def test_intel_support(self):
+        wf = WORKFLOW.read_text(encoding="utf-8")
+        self.assertIn("lipo -create", wf)
+        self.assertRegex(wf, r"MOLTENVK_SHA256: [0-9a-f]{64}\b")
+        self.assertRegex(wf, r"MOLTENVK_VERSION: v\d+\.\d+\.\d+\b")
+        self.assertIn("sha256sum -c", wf)
+        self.assertIn("--moltenvk moltenvk", wf)
+        mac = MAC_SH.read_text(encoding="utf-8")
+        self.assertIn('"$(uname -m)" == x86_64', mac)
+        self.assertIn("$D1_EMU/moltenvk/MoltenVK_icd.json", mac)
+        self.assertNotIn("arch -x86_64", mac)
+        play = PLAY.read_text(encoding="utf-8")
+        self.assertIn('"$(uname -m)" == x86_64', play)
+        self.assertIn("experimental and untested", play)
+        self.assertIn("macOS 26", play)
+
     def test_starter_never_prints_the_key(self):
         text = PLAY.read_text(encoding="utf-8")
         self.assertIn("read -r -s", text)
@@ -75,6 +91,9 @@ class StaticTests(unittest.TestCase):
         self.assertEqual(set(on["workflow_dispatch"]["inputs"]), {"release_tag", "emulator_repo", "emulator_tag", "upload"})
         jobs = wf["jobs"]
         self.assertEqual(jobs["macos-servers"]["runs-on"], "macos-26")
+        runners = {i["runner"] for i in jobs["macos-servers-build"]["strategy"]["matrix"]["include"]}
+        self.assertEqual(runners, {"macos-26", "macos-15-intel"})
+        self.assertIn("macos-15-intel", jobs["macos-smoke"]["strategy"]["matrix"]["runner"])
         self.assertEqual(wf["permissions"], {"contents": "read"})
         self.assertEqual(jobs["attach"]["permissions"], {"contents": "write"})
         for name, job in jobs.items():
@@ -159,6 +178,33 @@ class BuildTests(unittest.TestCase):
             rel = subprocess.run(["unzip", "-p", str(out), top + "RELEASE.txt"], capture_output=True, text=True).stdout.splitlines()
             self.assertEqual(rel[0], "Project Tiger tester release 9.9.9")
             self.assertTrue(rel[1].startswith("macOS build: ") and COMMIT[:12] in rel[1])
+
+    def test_moltenvk_goes_beside_the_emulator(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            base = self.make_base(work)
+            servers = work / "servers"
+            servers.mkdir()
+            for b in SERVERS:
+                (servers / b).write_text("bin")
+            emu = work / "emu"
+            emu.mkdir()
+            (emu / "shadps4").write_text("emu")
+            mvk = work / "mvk"
+            mvk.mkdir()
+            (mvk / "libMoltenVK.dylib").write_text("vk")
+            (mvk / "MoltenVK_icd.json").write_text("{}")
+            args = ["--base", str(base), "--servers", str(servers), "--emulator", str(emu)]
+            bad = self.run_make(work, *args, "--moltenvk", str(work / "nope"), "--out", str(work / "bad.zip"))
+            self.assertNotEqual(bad.returncode, 0)
+            self.assertIn("missing", bad.stderr)
+            out = work / "ok.zip"
+            ok = self.run_make(work, *args, "--moltenvk", str(mvk), "--out", str(out))
+            self.assertEqual(ok.returncode, 0, ok.stderr)
+            names = subprocess.run(["unzip", "-Z1", str(out)], capture_output=True, text=True).stdout.split()
+            top = "ProjectTiger-macos-9.9.9/"
+            for n in ("bin/macos/moltenvk/libMoltenVK.dylib", "bin/macos/moltenvk/MoltenVK_icd.json"):
+                self.assertIn(top + n, names)
 
     def test_refuses_game_data(self):
         with tempfile.TemporaryDirectory() as tmp:

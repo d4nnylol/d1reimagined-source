@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-FileCopyrightText: Copyright 2026 D1 Reimagined contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
-# Play-macOS.command: double-click to start Project Tiger on a Mac (Apple Silicon, macOS 14 or later).
+# Play-macOS.command: double-click to start Project Tiger on a Mac (Apple Silicon, or an Intel Mac that runs macOS 26: experimental).
 # A small menu around macos/d1-mac.sh: your game folder once, your tester key once, then play on our servers (the VPS).
 # Nothing here prints or logs your tester key or the servers' address.
 set +x
@@ -18,12 +18,16 @@ say() { printf '%s\n' "$*"; }
 pause() { read -r -p "Press Return to go back to the menu. " _; }
 
 if [[ "$(uname -s)" != Darwin ]]; then say "This starter is for macOS."; exit 1; fi
-if [[ "$(uname -m)" != arm64 ]]; then say "Project Tiger on macOS needs a Mac with Apple Silicon (M1 or later)."; fi
-# the emulator is an x86_64 program: it runs through Rosetta 2
-if ! arch -x86_64 /usr/bin/true 2>/dev/null; then
-    say "Rosetta 2 is not installed. Install it once with:  softwareupdate --install-rosetta --agree-to-license"
-    read -r -p "Install it now? [y/N] " a
-    [[ "$a" == y || "$a" == Y ]] && softwareupdate --install-rosetta --agree-to-license
+if [[ "$(uname -m)" == x86_64 ]]; then
+    # an Intel Mac runs the x86_64 emulator natively (no Rosetta 2) and draws through the bundled MoltenVK
+    say "Intel Mac: experimental and untested. It needs macOS 26 (not every Intel Mac can run it); graphics go through MoltenVK."
+else
+    # Apple Silicon: the emulator is an x86_64 program, so it runs through Rosetta 2
+    if ! arch -x86_64 /usr/bin/true 2>/dev/null; then
+        say "Rosetta 2 is not installed. Install it once with:  softwareupdate --install-rosetta --agree-to-license"
+        read -r -p "Install it now? [y/N] " a
+        [[ "$a" == y || "$a" == Y ]] && softwareupdate --install-rosetta --agree-to-license
+    fi
 fi
 
 have_game() { grep -q '^D1_GAME=' "$CONF" 2>/dev/null || [[ -n "${D1_GAME:-}" ]]; }

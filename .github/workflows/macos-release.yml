@@ -4,9 +4,10 @@
 #   emulator_repo: where the shadPS4 macOS build was published (its release asset)
 #   emulator_tag:  the emulator release to take shadps4-d1-macos.zip from. Empty: d1-<commit> if it exists, else d1-latest.
 #                  Either way the release must be of the emulator commit the base zip's RELEASE.txt names, or the run fails.
-# Jobs: the six servers are built natively on an Apple Silicon runner (macos-servers); the zip is assembled on Linux with GNU
-# tools (macos-zip, using macos/make-macos-release.sh from the commit the run was started on); an Apple Silicon runner then
-# unpacks it and runs what can be run (macos-smoke). The result (ProjectTiger-macos-<version>.zip + SHA256SUMS-macos.txt) is a
+# Jobs: the six servers are built natively on an Apple Silicon runner and on an Intel one (macos-servers-build), then joined into
+# universal (arm64 + x86_64) binaries with lipo (macos-servers); the zip is assembled on Linux with GNU tools (macos-zip, using
+# macos/make-macos-release.sh from the commit the run was started on, plus a pinned MoltenVK for Intel Macs); an Apple Silicon and
+# an Intel runner then unpack it and run what can be run (macos-smoke). The result (ProjectTiger-macos-<version>.zip + SHA256SUMS-macos.txt) is a
 # workflow artifact and, if upload=true, is attached to the same release by the last job (the only one that can write).
 name: macos-release
 on:
@@ -19,8 +20,14 @@ on:
 permissions:
   contents: read
 jobs:
-  macos-servers:
-    runs-on: macos-26   # Apple Silicon (arm64); macos-14 is retired
+  macos-servers-build:
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - { runner: macos-26, arch: arm64 }          # Apple Silicon; macos-14 is retired
+          - { runner: macos-15-intel, arch: x86_64 }   # Intel
+    runs-on: ${{ matrix.runner }}
     env:
       RELEASE_TAG: ${{ inputs.release_tag }}
     steps:
@@ -37,11 +44,38 @@ jobs:
         run: |
           cargo build --release -p d1-activity-host -p d1-oracle -p d1-pkg -p d1-relay -p d1-responder -p shadnet-server
       - name: Collect server binaries
+        env:
+          ARCH: ${{ matrix.arch }}
         run: |
           mkdir -p macos-servers
           for b in d1-activity-host d1-oracle d1-pkg d1-relay d1-responder shadnet-server; do
             install -m 755 "ps4/d1-server/target/release/$b" macos-servers/
-            file "macos-servers/$b" | grep -q 'Mach-O 64-bit executable arm64' || { echo "::error::$b is not an arm64 Mach-O program"; exit 1; }
+            [ "$(lipo -archs "macos-servers/$b")" = "$ARCH" ] || { echo "::error::$b is not a plain $ARCH Mach-O program"; exit 1; }
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-servers-${{ matrix.arch }}
+          path: macos-servers/
+          retention-days: 3
+
+  macos-servers:
+    # one universal binary per server (arm64 + x86_64): the artifact macos-zip takes
+    needs: macos-servers-build
+    runs-on: macos-26
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: macos-servers-arm64, path: arm64 }
+      - uses: actions/download-artifact@v4
+        with: { name: macos-servers-x86_64, path: x86_64 }
+      - name: Join with lipo
+        run: |
+          mkdir -p macos-servers
+          for b in d1-activity-host d1-oracle d1-pkg d1-relay d1-responder shadnet-server; do
+            lipo -create "arm64/$b" "x86_64/$b" -output "macos-servers/$b"
+            chmod 755 "macos-servers/$b"
+            a="$(lipo -archs "macos-servers/$b")"
+            case " $a " in *" arm64 "*) ;; *) echo "::error::$b has no arm64 code ($a)"; exit 1;; esac
+            case " $a " in *" x86_64 "*) ;; *) echo "::error::$b has no x86_64 code ($a)"; exit 1;; esac
           done
       - uses: actions/upload-artifact@v4
         with:
@@ -56,6 +90,9 @@ jobs:
       RELEASE_TAG: ${{ inputs.release_tag }}
       EMULATOR_REPO: ${{ inputs.emulator_repo }}
       EMULATOR_TAG: ${{ inputs.emulator_tag }}
+      # MoltenVK (Apache-2.0), the Vulkan driver on Intel Macs: a pinned release and its SHA-256 (the release's own digest, re-checked by download)
+      MOLTENVK_VERSION: v1.4.2
+      MOLTENVK_SHA256: f95765a6229cb7b915990a2890ce12ebe36a730b021545d3d52ae69ce4c4024e
     outputs:
       version: ${{ steps.base.outputs.version }}
     steps:
@@ -112,6 +149,16 @@ jobs:
           test -n "$prog" || { echo "::error::shadps4-d1-macos.zip holds no shadps4 program"; exit 1; }
           echo "emulator folder: $(dirname "$prog")"; ls -l "$(dirname "$prog")"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - name: Fetch MoltenVK (pinned)
+        run: |
+          curl -fsSL --retry 5 -o MoltenVK-macos.tar "https://github.com/KhronosGroup/MoltenVK/releases/download/$MOLTENVK_VERSION/MoltenVK-macos.tar"
+          echo "$MOLTENVK_SHA256  MoltenVK-macos.tar" | sha256sum -c -
+          mkdir -p mvk-src moltenvk
+          tar -xf MoltenVK-macos.tar -C mvk-src
+          d=mvk-src/MoltenVK/MoltenVK/dynamic/dylib/macOS
+          cp "$d/libMoltenVK.dylib" "$d/MoltenVK_icd.json" mvk-src/MoltenVK/LICENSE moltenvk/
+          echo "MoltenVK $MOLTENVK_VERSION" > moltenvk/VERSION.txt
+          grep -q '"library_path" *: *"\./libMoltenVK.dylib"' moltenvk/MoltenVK_icd.json || { echo "::error::unexpected MoltenVK ICD json"; exit 1; }
       - name: Assemble
         env:
           VERSION: ${{ steps.base.outputs.version }}
@@ -120,7 +167,7 @@ jobs:
         run: |
           # an artifact zip does not keep execute bits
           chmod 755 macos-servers/*
-          bash macos/make-macos-release.sh --base base.zip --servers macos-servers \
+          bash macos/make-macos-release.sh --base base.zip --servers macos-servers --moltenvk moltenvk \
             --emulator emu --macos-src macos --emulator-commit "$COMMIT" \
             --emulator-note "from $EMULATOR_REPO release $EMU_TAG" --out "ProjectTiger-macos-$VERSION.zip"
           sha256sum "ProjectTiger-macos-$VERSION.zip" > SHA256SUMS-macos.txt
@@ -132,7 +179,7 @@ jobs:
           sha256sum -c SHA256SUMS-macos.txt
           unzip -q "ProjectTiger-macos-$VERSION.zip" -d out && d=$(ls -d out/*/)
           bash -n "$d/Play-macOS.command" && bash -n "$d/macos/d1-mac.sh"
-          for f in "$d/Play-macOS.command" "$d/bin/macos/shadps4" "$d/bin/macos/servers/d1-relay"; do test -x "$f" || { echo "::error::$f is missing or not executable"; exit 1; }; done
+          for f in "$d/Play-macOS.command" "$d/bin/macos/shadps4" "$d/bin/macos/servers/d1-relay" "$d/bin/macos/moltenvk/libMoltenVK.dylib"; do test -x "$f" || { echo "::error::$f is missing or not executable"; exit 1; }; done
           test ! -e "$d/Destiny.exe" && test ! -e "$d/bin/pwsh" && test ! -e "$d/bin/servers"
           grep -q "^macOS build: .*emulator commit $(sed -n 's/^Emulator commit ([^)]*): *\([0-9a-f]*\).*/\1/p' base-RELEASE.txt)" "$d/RELEASE.txt"
           (cd "$d" && sha256sum -c SHA256SUMS.txt --quiet)
@@ -145,7 +192,10 @@ jobs:
 
   macos-smoke:
     needs: macos-zip
-    runs-on: macos-26
+    strategy:
+      matrix:
+        runner: [macos-26, macos-15-intel]   # Apple Silicon and Intel
+    runs-on: ${{ matrix.runner }}
     env:
       VERSION: ${{ needs.macos-zip.outputs.version }}
     steps:
@@ -157,13 +207,17 @@ jobs:
           unzip -q "ProjectTiger-macos-$VERSION.zip" -d out && d="$(find out -mindepth 1 -maxdepth 1 -type d | head -n 1)"
           bash -n "$d/Play-macOS.command" && bash -n "$d/macos/d1-mac.sh"
           python3 -I -m py_compile "$d/macos/d1-profile.py" "$d/macos/d1-self-to-elf.py"
-          # the servers are native arm64 programs: start each one far enough to print its usage
+          # the servers are universal (arm64 + x86_64) programs that run natively here: start each one far enough to print its usage
           for b in d1-activity-host d1-oracle d1-pkg d1-relay d1-responder shadnet-server; do
-            file "$d/bin/macos/servers/$b" | grep -q 'arm64' || { echo "::error::$b is not arm64"; exit 1; }
+            a="$(lipo -archs "$d/bin/macos/servers/$b")"
+            case " $a " in *" arm64 "*) ;; *) echo "::error::$b has no arm64 code ($a)"; exit 1;; esac
+            case " $a " in *" x86_64 "*) ;; *) echo "::error::$b has no x86_64 code ($a)"; exit 1;; esac
             "$d/bin/macos/servers/$b" --help > /dev/null 2>&1 || echo "::warning::$b --help did not exit 0"
           done
-          # the emulator is x86_64 (Rosetta 2 on a Mac); a runner only checks the file
+          # the emulator is x86_64 (Rosetta 2 on Apple Silicon, native on Intel); a runner only checks the file
           file "$d/bin/macos/shadps4" | grep -q 'x86_64' || { echo "::error::shadps4 is not an x86_64 program"; exit 1; }
+          # MoltenVK (the Intel Vulkan driver) must hold x86_64 code
+          lipo -archs "$d/bin/macos/moltenvk/libMoltenVK.dylib" | grep -q 'x86_64' || { echo "::error::libMoltenVK.dylib has no x86_64 code"; exit 1; }
           # the runner script prints its usage (no game or network needed)
           bash "$d/macos/d1-mac.sh" 2>&1 | head -n 5 || true
 
